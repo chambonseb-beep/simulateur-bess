@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Revenu de marché FCR (1 MW, 100 %) des 12 derniers mois complets, calculé comme le tableau de bord « FCR Suisse 1 MW ».
 
-Entrées : exports « un document JSON par ligne » de la base du tableau de bord FCR (db_list ... as_file) :
+Entrées : exports de la base (un document par ligne, db_list as_file, ou un document par fichier, ArtifactData out_dir) du tableau de bord FCR (db_list ... as_file) :
   - collection months  : {"id": "AAAA-MM", "data": {"AAAA-MM-JJ": {"ch": [6 prix EUR/MW par bloc de 4 h], "fx": EUR→CHF BCE}}}
   - collection history : {"id": "AAAA", "data": {"year": AAAA, "chf": "v1,v2,..." (CHF par jour, 1er janvier en premier)}}
 Revenu d'un jour = somme des 6 prix × fx (CHF) ; jours sans prix comptés à 0, comme le tableau de bord.
 
-usage : python3 -I maj_fcr.py SORTIE.json EXPORT1 [EXPORT2 ...] [--today AAAA-MM-JJ]
+usage : python3 -I maj_fcr.py SORTIE.json EXPORT1 [EXPORT2 ...] [--today AAAA-MM-JJ]   (fichiers, ou dossiers lus récursivement)
 Écrit SORTIE.json : {maj, debut, fin, chf, jours, manquants, mois: {AAAA-MM: CHF}} et l'affiche en une ligne.
 """
 import datetime as dt
@@ -23,6 +23,8 @@ def main():
         today = dt.date.fromisoformat(args[i + 1])
         del args[i:i + 2]
     out, srcs = args[0], args[1:]
+    import glob, os
+    srcs = [f for x in srcs for f in (sorted(glob.glob(os.path.join(x, '**', '*.json'), recursive=True)) if os.path.isdir(x) else [x])]
     if not srcs:
         sys.exit('aucun export donné')
     today = today or dt.datetime.now(ZoneInfo('Europe/Zurich')).date()
@@ -30,12 +32,15 @@ def main():
     days = {}   # jour ISO -> CHF ; les mois (prix + cours du jour) priment sur l'historique
     hist = {}
     for path in srcs:
-        for line in open(path, encoding='utf-8'):
-            line = line.strip()
-            if not line:
-                continue
-            o = json.loads(line)
-            d = o.get('data')
+        txt = open(path, encoding='utf-8').read().strip()
+        try:
+            objs = [json.loads(txt)]                                   # un document par fichier (ArtifactData out_dir)
+        except ValueError:
+            objs = [json.loads(l) for l in txt.splitlines() if l.strip()]   # un document par ligne (db_list as_file)
+        for o in objs:
+            if isinstance(o, list):
+                o = {'data': o[0]} if o and isinstance(o[0], dict) else {}
+            d = o.get('data') if isinstance(o, dict) and isinstance(o.get('data'), dict) else o
             if not isinstance(d, dict):
                 continue
             if 'chf' in d and 'year' in d:
